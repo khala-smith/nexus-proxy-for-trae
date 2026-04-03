@@ -1,0 +1,16 @@
+server:
+  listen: ":8080"
+  read_timeout: "30s"
+  write_timeout: "300s"
+  idle_timeout: "120s"
+
+nexus:
+  base_url: "https://genai-nexus.int.api.corpinter.net"
+  converse_path: "/model/{model}/converse"
+  converse_stream_path: "/model/{model}/converse-stream"
+  timeout: "60s"
+  tls_skip_verify: false
+
+logging:
+  level: "info"
+  format: "json"
