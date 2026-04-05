@@ -82,6 +82,40 @@ func (s *streamConverter) ConvertStream(ctx context.Context, upstreamStatus int,
 			break
 		}
 		if err != nil {
+			if state.completed {
+				// Stream already finished (messageStop sent), ignore connection teardown errors
+				slog.Info("stream completed, ignoring post-completion error", "error", err)
+				break
+			}
+			// If we already sent some content, gracefully close the stream
+			// instead of sending an error (likely upstream timeout / TLS teardown)
+			if state.started {
+				slog.Warn("stream interrupted after partial content, closing gracefully", "error", err)
+				// Close current content block
+				writeSSE(w, "content_block_stop", mustJSON(map[string]interface{}{
+					"type":  "content_block_stop",
+					"index": state.blockIndex,
+				}))
+				flusher.Flush()
+				// Send message_delta with stop reason
+				writeSSE(w, "message_delta", mustJSON(map[string]interface{}{
+					"type": "message_delta",
+					"delta": map[string]interface{}{
+						"stop_reason":   "end_turn",
+						"stop_sequence": nil,
+					},
+					"usage": map[string]interface{}{
+						"output_tokens": state.outputTokens,
+					},
+				}))
+				flusher.Flush()
+				// Send message_stop
+				writeSSE(w, "message_stop", mustJSON(map[string]interface{}{
+					"type": "message_stop",
+				}))
+				flusher.Flush()
+				return nil
+			}
 			slog.Error("decode event stream", "error", err)
 			writeSSEError(w, flusher, "api_error", "failed to decode upstream event stream")
 			return nil
@@ -112,6 +146,8 @@ type streamState struct {
 	inputTokens  int
 	outputTokens int
 	blockIndex   int
+	started      bool
+	completed    bool
 }
 
 func handleStreamEvent(w http.ResponseWriter, flusher http.Flusher, state *streamState, eventType string, payload []byte) error {
@@ -158,6 +194,8 @@ func handleStreamEvent(w http.ResponseWriter, flusher http.Flusher, state *strea
 			"type": "ping",
 		}))
 		flusher.Flush()
+
+		state.started = true
 
 	case "contentBlockStart":
 		var start StreamContentBlockStart
@@ -271,6 +309,8 @@ func handleStreamEvent(w http.ResponseWriter, flusher http.Flusher, state *strea
 			"type": "message_stop",
 		}))
 		flusher.Flush()
+
+		state.completed = true
 	}
 
 	return nil

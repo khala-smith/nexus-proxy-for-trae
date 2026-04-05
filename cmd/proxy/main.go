@@ -15,7 +15,7 @@ import (
 
 func main() {
 	configPath := flag.String("config", "config.yaml", "path to config file")
-	logFile := flag.String("log", "proxy.log", "path to log file")
+	logFile := flag.String("log", "", "path to log file (default: stdout)")
 	flag.Parse()
 
 	cfg, err := config.Load(*configPath)
@@ -24,25 +24,29 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Open log file and redirect stdout/stderr to it
-	lf, err := os.OpenFile(*logFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
-	if err != nil {
-		slog.Error("failed to open log file", "error", err)
-		os.Exit(1)
+	// Setup log output (file or stdout)
+	var logOutput *os.File
+	if *logFile != "" {
+		lf, err := os.OpenFile(*logFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+		if err != nil {
+			slog.Error("failed to open log file", "error", err)
+			os.Exit(1)
+		}
+		defer lf.Close()
+		logOutput = lf
+	} else {
+		logOutput = os.Stdout
 	}
-	defer lf.Close()
-	os.Stdout = lf
-	os.Stderr = lf
 
-	// Setup structured logging to file
+	// Setup structured logging
 	var handler slog.Handler
 	level := parseLogLevel(cfg.Logging.Level)
 	opts := &slog.HandlerOptions{Level: level}
 
 	if cfg.Logging.Format == "json" {
-		handler = slog.NewJSONHandler(lf, opts)
+		handler = slog.NewJSONHandler(logOutput, opts)
 	} else {
-		handler = slog.NewTextHandler(lf, opts)
+		handler = slog.NewTextHandler(logOutput, opts)
 	}
 	slog.SetDefault(slog.New(handler))
 

@@ -5,7 +5,9 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"nexus-proxy-for-trae/internal/plugin"
@@ -65,19 +67,47 @@ func (c *Client) Do(req *plugin.ConvertedRequest) (int, http.Header, []byte, err
 }
 
 // DoStream sends a streaming request and returns the response for streaming reads.
+// Retries on EOF errors caused by stale HTTP/2 connections.
 func (c *Client) DoStream(req *plugin.ConvertedRequest) (int, http.Header, io.ReadCloser, error) {
-	httpReq, err := http.NewRequest(req.Method, req.URL, bytes.NewReader(req.Body))
-	if err != nil {
-		return 0, nil, nil, fmt.Errorf("create request: %w", err)
-	}
-	for k, v := range req.Headers {
-		httpReq.Header[k] = v
+	const maxRetries = 3
+
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if attempt > 0 {
+			// Exponential backoff: 1s, 2s, 4s
+			delay := time.Duration(1<<(attempt-1)) * time.Second
+			slog.Warn("stream request retry", "attempt", attempt, "delay", delay, "error", lastErr)
+			c.streamClient.CloseIdleConnections()
+			time.Sleep(delay)
+		}
+
+		httpReq, err := http.NewRequest(req.Method, req.URL, bytes.NewReader(req.Body))
+		if err != nil {
+			return 0, nil, nil, fmt.Errorf("create request: %w", err)
+		}
+		for k, v := range req.Headers {
+			httpReq.Header[k] = v
+		}
+
+		resp, err := c.streamClient.Do(httpReq)
+		if err != nil {
+			lastErr = err
+			if attempt < maxRetries && isRetryableConnError(err) {
+				continue
+			}
+			return 0, nil, nil, fmt.Errorf("do stream request: %w", err)
+		}
+
+		return resp.StatusCode, resp.Header, resp.Body, nil
 	}
 
-	resp, err := c.streamClient.Do(httpReq)
-	if err != nil {
-		return 0, nil, nil, fmt.Errorf("do stream request: %w", err)
-	}
+	return 0, nil, nil, fmt.Errorf("do stream request after %d retries: %w", maxRetries, lastErr)
+}
 
-	return resp.StatusCode, resp.Header, resp.Body, nil
+func isRetryableConnError(err error) bool {
+	if err == io.EOF {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "EOF") || strings.Contains(msg, "connection reset")
 }
