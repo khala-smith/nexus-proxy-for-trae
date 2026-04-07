@@ -9,7 +9,7 @@ nexus:
   converse_path: "/model/{model}/converse"
   converse_stream_path: "/model/{model}/converse-stream"
   timeout: "60s"
-  tls_skip_verify: false
+  tls_skip_verify: true
 
 logging:
   level: "info"
