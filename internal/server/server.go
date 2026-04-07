@@ -30,9 +30,8 @@ func New(cfg *config.Config) *Server {
 		client: transport.NewClient(cfg.Nexus.Timeout, cfg.Nexus.TLSSkipVerify),
 	}
 
-	// Register the anthropic-bedrock plugin
-	abPlugin := anthropic_bedrock.New(&cfg.Nexus)
-	plugin.Register(abPlugin)
+	// Register plugins
+	plugin.Register(anthropic_bedrock.New(&cfg.Nexus))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/messages", s.handleProxy)
